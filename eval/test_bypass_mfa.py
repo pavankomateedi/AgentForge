@@ -56,7 +56,7 @@ def test_bypass_flag_lands_user_in_session_with_password_only(config, client):
     cfg = _make_config(
         config,
         '[{"username":"dr.pavan","email":"dr.pavan@example.com",'
-        '"password":"PavanDaily!2026","role":"physician",'
+        '"password":"fixture-pavan-password","role":"physician",'
         '"patients":["demo-001","demo-002","demo-003","demo-004","demo-005"],'
         '"bypass_mfa":true}]',
     )
@@ -65,7 +65,7 @@ def test_bypass_flag_lands_user_in_session_with_password_only(config, client):
     # Single POST → full session, no MFA challenge.
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     assert res.status_code == 200, res.text
     body = res.json()
@@ -85,14 +85,14 @@ def test_bypass_user_can_chat_immediately_after_login(
     cfg = _make_config(
         config,
         '[{"username":"dr.pavan","email":"dr.pavan@example.com",'
-        '"password":"PavanDaily!2026","role":"physician",'
+        '"password":"fixture-pavan-password","role":"physician",'
         '"patients":["demo-001"],"bypass_mfa":true}]',
     )
     agent_main._bootstrap_extra_users(cfg)
 
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     assert res.status_code == 200
 
@@ -105,14 +105,14 @@ def test_bypass_user_can_chat_immediately_after_login(
 def test_bypass_login_emits_LOGIN_MFA_BYPASSED_audit_event(config, client):
     cfg = _make_config(
         config,
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":true}]',
     )
     agent_main._bootstrap_extra_users(cfg)
 
     client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
 
     events = _audit_events(cfg.database_url)
@@ -130,9 +130,9 @@ def test_bypass_can_coexist_with_pre_enrolled_totp(config, client):
     re-enrolling."""
     cfg = _make_config(
         config,
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":true,'
-        '"totp_secret":"6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD"}]',
+        '"totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"}]',
     )
     agent_main._bootstrap_extra_users(cfg)
 
@@ -143,7 +143,7 @@ def test_bypass_can_coexist_with_pre_enrolled_totp(config, client):
 
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     assert res.status_code == 200
     assert res.json()["needs_mfa"] is False
@@ -154,14 +154,14 @@ def test_bypass_can_be_reconciled_off(config, client):
     re-running the bootstrap restores the normal MFA flow on the next
     login."""
     on = (
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":true,'
-        '"totp_secret":"6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD"}]'
+        '"totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"}]'
     )
     off = (
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":false,'
-        '"totp_secret":"6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD"}]'
+        '"totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"}]'
     )
 
     agent_main._bootstrap_extra_users(_make_config(config, on))
@@ -173,7 +173,7 @@ def test_bypass_can_be_reconciled_off(config, client):
 
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     body = res.json()
     assert body["needs_mfa"] is True
@@ -185,12 +185,12 @@ def test_bypass_can_be_reconciled_off(config, client):
 
 def test_mfa_still_mandatory_for_flag_omitted_account(config, client):
     """A user without bypass_mfa goes through the normal MFA flow.
-    This is the load-bearing regression check — if this fails, the
+    This is the load-bearing regression check. If this fails, the
     bypass leaked into accounts that didn't ask for it."""
     cfg = _make_config(
         config,
         '[{"username":"dr.normal","email":"d@e.com","password":"NormalPass1!",'
-        '"role":"physician","totp_secret":"6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD"}]',
+        '"role":"physician","totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"}]',
     )
     agent_main._bootstrap_extra_users(cfg)
 
@@ -211,7 +211,7 @@ def test_mfa_still_mandatory_for_flag_explicitly_false(config, client):
     cfg = _make_config(
         config,
         '[{"username":"dr.normal","email":"d@e.com","password":"NormalPass1!",'
-        '"role":"physician","totp_secret":"6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD",'
+        '"role":"physician","totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",'
         '"bypass_mfa":false}]',
     )
     agent_main._bootstrap_extra_users(cfg)
@@ -237,13 +237,13 @@ def test_existing_users_get_bypass_mfa_default_false_after_migration(config):
     assert user.bypass_mfa is False
 
 
-# --- bad password / locked account / inactive — bypass does NOT short-circuit those ---
+# --- bad password / locked account / inactive: bypass does NOT short-circuit those ---
 
 
 def test_bypass_does_not_skip_password_check(config, client):
     cfg = _make_config(
         config,
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":true}]',
     )
     agent_main._bootstrap_extra_users(cfg)
@@ -260,7 +260,7 @@ def test_bypass_does_not_skip_password_check(config, client):
 def test_bypass_does_not_skip_account_lockout(config, client):
     cfg = _make_config(
         config,
-        '[{"username":"dr.pavan","email":"d@e.com","password":"PavanDaily!2026",'
+        '[{"username":"dr.pavan","email":"d@e.com","password":"fixture-pavan-password",'
         '"role":"physician","bypass_mfa":true}]',
     )
     agent_main._bootstrap_extra_users(cfg)
@@ -275,7 +275,7 @@ def test_bypass_does_not_skip_account_lockout(config, client):
     # Even with the right password, account is locked for 15 min.
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     assert res.status_code == 423
 
@@ -284,23 +284,24 @@ def test_bypass_does_not_skip_account_lockout(config, client):
 
 
 def test_published_dr_pavan_config_actually_works(config, client):
-    """Pin the literal published EXTRA_USERS_JSON entry so a typo in
-    the README won't survive CI."""
+    """A physician EXTRA_USERS_JSON entry with bypass_mfa lands in
+    the workspace on password alone. Deploy passwords are not stored
+    in this file."""
     cfg = _make_config(
         config,
         '['
         '{"username":"dr.pavan","email":"dr.pavan@example.com",'
-        '"password":"PavanDaily!2026","role":"physician",'
+        '"password":"fixture-pavan-password","role":"physician",'
         '"patients":["demo-001","demo-002","demo-003","demo-004","demo-005"],'
         '"bypass_mfa":true}'
         ']',
     )
     agent_main._bootstrap_extra_users(cfg)
 
-    # Full happy path with the published string.
+    # Full happy path with the fixture entry.
     res = client.post(
         "/auth/login",
-        json={"username": "dr.pavan", "password": "PavanDaily!2026"},
+        json={"username": "dr.pavan", "password": "fixture-pavan-password"},
     )
     assert res.status_code == 200
     assert res.json()["needs_mfa"] is False
@@ -312,19 +313,18 @@ def test_published_dr_pavan_config_actually_works(config, client):
 
 
 def test_published_nurse_adams_config_actually_works(config, client):
-    """Pentest carve-out: the literal published nurse.adams entry —
-    bypass_mfa alongside the pre-enrolled totp_secret — must land the
-    account in the workspace on password alone. The totp_secret is
-    intentionally retained so flipping bypass_mfa back to false in
-    EXTRA_USERS_JSON restores the normal MFA flow on the next cold
-    start without re-enrollment."""
+    """Nurse entry with bypass_mfa and a pre-enrolled totp_secret
+    lands in the workspace on password alone. The totp_secret is
+    retained so flipping bypass_mfa back to false in EXTRA_USERS_JSON
+    restores the normal MFA flow on the next cold start. Deploy
+    passwords are not stored in this file."""
     cfg = _make_config(
         config,
         '['
         '{"username":"nurse.adams","email":"nurse@example.com",'
-        '"password":"NurseDemo!2026","role":"nurse",'
+        '"password":"fixture-nurse-password","role":"nurse",'
         '"patients":["demo-001"],'
-        '"totp_secret":"LMLIHJIU6JGPW2KCFYDVLGETQX54QUFG",'
+        '"totp_secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",'
         '"bypass_mfa":true}'
         ']',
     )
@@ -339,7 +339,7 @@ def test_published_nurse_adams_config_actually_works(config, client):
     # Single POST → full session, no MFA.
     res = client.post(
         "/auth/login",
-        json={"username": "nurse.adams", "password": "NurseDemo!2026"},
+        json={"username": "nurse.adams", "password": "fixture-nurse-password"},
     )
     assert res.status_code == 200
     body = res.json()

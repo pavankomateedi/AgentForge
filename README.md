@@ -1,445 +1,126 @@
-# Clinical Co-Pilot — AgentForge
+# Clinical Co-Pilot
+
+**A multi-agent assistant for primary care physicians that verifies every claim against its source before the clinician sees it.**
 
 [![CI](https://github.com/pavankomateedi/AgentForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pavankomateedi/AgentForge/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-398%20passing-brightgreen)](https://github.com/pavankomateedi/AgentForge/actions/workflows/ci.yml)
-[![Eval gate](https://img.shields.io/badge/eval%20gate-50%20cases%20%C2%B7%20100%25%20baseline-brightgreen)](eval/golden_w2/)
-[![Deploy](https://img.shields.io/badge/deploy-Railway-blue)](https://web-production-6259a.up.railway.app/)
 
-The CI badge above is live: it goes red the moment any of the 9 CI
-jobs fails on `main` — including the `golden-w2` PR-blocking eval
-gate. Click it to see the latest run's per-job status.
+![Briefing synthetic patient Margaret Hayes. The Verified badge appears only after the reply is checked against retrieved sources.](docs/demo.gif)
 
-> AI agent for primary care physicians. The Co-Pilot fits in the 60-90 second
-> gap between exam rooms: clinician opens a patient, asks **"brief me"** or a
-> follow-up, the agent retrieves structured records, verifies every claim
-> against a real source, and returns a concise grounded briefing.
->
-> **Architectural target** (`ARCHITECTURE.md`): integrated into a fork of
-> [OpenEMR](https://github.com/openemr/openemr), using OpenEMR's OAuth2/SMART-on-FHIR
-> for auth and FHIR R4 as the only data path.
->
-> **What's actually deployed in this v0**: standalone FastAPI agent service
-> + React UI, mock FHIR with five synthetic patients, in-app auth (bcrypt +
-> sessions + TOTP MFA + audit + password reset) standing in for OpenEMR
-> OAuth2 until OpenEMR is wired up. The architecture document continues to
-> specify OpenEMR OAuth2 as the production target; the in-app auth is a
-> labeled v0 stand-in.
+**Case study (about a 5 minute read):** [docs/CASE_STUDY.md](docs/CASE_STUDY.md)
 
-## Deployed surfaces (one Railway service, two URLs)
-
-| URL | What it is | What to demo |
-|---|---|---|
-| **[/](https://web-production-6259a.up.railway.app/)** | **Week 2 Clinical Co-Pilot** (primary) | Login (MFA) → patient → upload lab PDF → multimodal extraction → multi-agent (supervisor + 2 workers) → hybrid RAG with rerank → grounded chat with citations and bounding-box overlay |
-| **[/dashboard/](https://web-production-6259a.up.railway.app/dashboard/)** | **Surprise-challenge OpenEMR Patient Dashboard port** | OAuth2 PKCE flow (real code path, demo bypass on the deployed build) → 5 clinical cards + sortable labs table over FHIR R4 |
-
-Both apps cross-link from each other's headers.
-
+**Live demo (synthetic data only):** https://web-production-6259a.up.railway.app/  
 **Demo video:** https://www.loom.com/share/da660a1e036e424aa3d2ef4353ff1c00
-**Documents:** [AUDIT.md](./AUDIT.md) · [USERS.md](./USERS.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) · [terraform/](./terraform/) · [W2_ARCHITECTURE.md](./W2_ARCHITECTURE.md) · [W2_COST_REPORT.md](./W2_COST_REPORT.md) · [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md)
 
-## Week 1 baseline vs. Week 2 added
+`/health` on that host returned `200` with `"model": "claude-opus-4-7"` on 8 Dec 2026. The same host serves the OpenEMR patient-dashboard port at [/dashboard/](https://web-production-6259a.up.railway.app/dashboard/). Do not load real patient data. [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) states the deployment is not HIPAA-compliant.
 
-Graders should be able to find the Week 2 work without guessing where it lives. This block calls out exactly what shipped when, with file pointers.
-
-| Capability | Week 1 baseline | Week 2 added | Where to look |
-|---|---|---|---|
-| Agent core | LangGraph 11-node pipeline (triage → fetch → retrieve → reason → tool-use → verifier → respond) | Outer multi-agent graph wraps Week 1 inner pipeline; supervisor + 2 workers | `agent/agents/` (W2), `agent/graph.py` (W1) |
-| Tools | 6 tools over structured demo data | 4 new tools (`get_lab_history`, `get_changes_since`, `get_recent_documents`, `check_clinical_thresholds`) + drug-name verification | `agent/tools.py`, `agent/verifier.py` |
-| Document handling | None | Lab PDF + intake form ingestion with strict Pydantic schemas, citation contract, FHIR-shape persistence | `agent/extractors/` (W2), `agent/schemas/` (W2) |
-| RAG | None | Hybrid BM25 + dense + Cohere rerank over `corpus/guidelines/` | `agent/rag/` (W2) |
-| Eval | 25-case golden set (boolean rubric, 5 categories) | 50-case golden set + PR-blocking `golden-w2` CI job | `eval/golden_w2/` (W2), `eval/golden/` (W1), `.github/workflows/ci.yml` |
-| UI | Chat + verified-citations briefing | Document upload modal · multi-agent trace surface · click-to-source bbox overlay (PNG-rasterized via PyMuPDF) · `react-markdown` table rendering · 9 example chips for new tools | `ui/src/components/DocumentUploader.tsx`, `DocumentDetail.tsx`, `BriefingCard.tsx` |
-| Dashboard | None | Surprise-challenge OpenEMR port (React + Vite + TS, OAuth2 PKCE, FHIR R4) at `/dashboard` | `dashboard/` (W2), `PATIENT_DASHBOARD_MIGRATION.md` |
-| CI gate | 3 jobs (test, ruff-security, gitleaks) | 9 jobs total — added `bandit`, `pip-audit`, `npm-audit`, `ui-build`, `dashboard-build`, `dashboard-audit`, `golden-w2` | `.github/workflows/ci.yml` |
-
-**To run the W2 core flow on the deployed app**: open <https://web-production-6259a.up.railway.app/> → sign in as `grader.demo` (TOTP secret in the Grader credentials section below) → pick a patient → click Upload, drop `samples/lab_pdfs/demo-003_lab_report.pdf` → ask "What changed in latest labs?" → grounded response with citations and bbox overlay. No env vars to set, no branch to switch.
-
-**To run locally**: see Quick start below; the same flow runs against the same code.
-
-## Surprise challenge — OpenEMR Patient Dashboard port
-
-In addition to the Clinical Co-Pilot, this repo includes a **port of the
-OpenEMR PHP patient dashboard to React + Vite + TypeScript**, mounted at
-**`/dashboard`** on the deployed app. It consumes OpenEMR's existing REST +
-FHIR R4 API as the data layer; no backend changes.
-
-+ **Source:** [`dashboard/`](./dashboard/) (React 19 + Vite 8 + TS 6, mirrors `ui/`)
-+ **Defense doc:** [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md)
-+ **Auth:** OAuth2 Authorization Code + PKCE per RFC 7636 against OpenEMR's `/oauth2/{site}/authorize`
-+ **Cards:** Patient header + Allergies + Problem List + Medications + Prescriptions + Care Team (with PractitionerRole fallback) + Labs (sortable Observation table)
-+ **Live URL:** [https://web-production-6259a.up.railway.app/dashboard](https://web-production-6259a.up.railway.app/dashboard)
-+ **Run locally:** `cd dashboard && cp .env.example .env && npm install && npm run dev` (see migration doc for OpenEMR Docker steps)
+> This repository is named `AgentForge`. Its contents are the Clinical Co-Pilot. The adversarial platform also called AgentForge lives in [Adversarial-AI-Security-Platform](https://github.com/pavankomateedi/Adversarial-AI-Security-Platform), which describes itself as red-teaming this Co-Pilot.
 
 ---
 
-## Grader credentials
+## The problem
 
-Three accounts on the live deployment. **MFA is mandatory by default**; `grader.demo` still goes through the TOTP challenge, so its secret is published below so a 6-digit code can be generated without the in-app QR enrollment dance. `dr.pavan` and `nurse.adams` carry the documented carve-out described in the table. (Synthetic data only — publishing TOTP secrets like this would be a security violation against real PHI; see [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) §164.312(d).)
+[USERS.md](./USERS.md) frames the product around the short gap between exam rooms, on the order of 60 to 90 seconds. A generic chart summary is the wrong tool there: an unverified claim, or one patient's data shown to a clinician who is not assigned to them, is worse than no answer. The Co-Pilot has to stay inside the patient's real records, and the access check has to live in code rather than in the prompt.
 
-| Account | Password | Role | Patients | MFA |
-|---|---|---|---|---|
-| `grader.demo` | `GraderDemo!2026` | physician | all 5 demo patients | Pre-enrolled — TOTP secret `6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD` |
-| `nurse.adams` | `NurseDemo!2026` | nurse | `demo-001` only — exercises the RBAC refusal path on every other patient | **Bypassed** (`bypass_mfa: true`) — password-only login for the authorized pentest engagement; the pre-enrolled TOTP secret `LMLIHJIU6JGPW2KCFYDVLGETQX54QUFG` stays in `EXTRA_USERS_JSON`, so setting the flag to `false` restores normal MFA on the next cold start (deleting the key does not — the bootstrap only reconciles an explicit `false`). Emits `LOGIN_MFA_BYPASSED` on every login. Set it to `false` when the engagement ends. |
-| `dr.pavan` | `PavanDaily!2026` | physician | all 5 demo patients | **Bypassed** (`bypass_mfa: true`) — password-only login. Emits a `LOGIN_MFA_BYPASSED` audit row on every login. Synthetic data only; the carve-out is documented in [HIPAA_COMPLIANCE.md §164.312(d)](./HIPAA_COMPLIANCE.md). |
+## What it does
 
-**Sign-in flows:**
+- **Pre-visit briefing.** The clinician opens a patient and asks for a briefing or a follow-up. The answer pipeline plans tool calls, retrieves records, runs clinical rules, drafts the reply, and returns it only after verification.
+- **Document ingestion, with a human step.** Upload a lab PDF or an intake form. Extraction writes structured values and a citation, including a bounding box. `GET /documents/{id}/page-image` rasterizes the source page with PyMuPDF so the UI can overlay that box. The upload form requires the clinician to confirm the file belongs to the open patient. If an intake form's extracted identity does not match the assigned patient, the document stays in `needs_review`, its derived rows stay hidden from the agent, and a clinician approves (`POST /documents/{id}/approve`) or rejects (`POST /documents/{id}/reject`) it. Both decisions are audit-logged.
+- **Hybrid RAG over guidelines.** BM25 and dense retrieval, union and dedup, then Cohere `rerank-v3.5` or the local cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2` when `COHERE_API_KEY` is unset or `RERANKER_FALLBACK=local`. The corpus is the 20 excerpts in `corpus/guidelines/`.
+- **Multi-agent prep.** The React client sends `multi_agent: true` by default (`ui/src/api.ts`). The API field defaults to `false`, which runs the inner pipeline only. When the flag is on, a supervisor chooses prep workers (`intake_extractor`, `evidence_retriever`) and always keeps `answer_pipeline`. `SUPERVISOR_MODE=heuristic`, or any supervisor failure, uses `heuristic_route` in `agent/agents/supervisor.py` so a bad routing call does not block the turn.
+- **Deterministic verification.** `agent/verifier.py` checks that every cited source id is in this turn's retrieval bundle, and that numbers in the prose match the cited record within tolerance. The LangGraph in `agent/graph.py` regenerates once. A second failure ends at `refuse_unverified`, which renders a structured fallback panel instead of the unverified prose.
 
-+ `dr.pavan` / `nurse.adams` — type username + password, hit Enter, you're in. No MFA. (`dr.pavan` is the daily-use account; `nurse.adams` is bypassed for the authorized pentest engagement. Password-only is acceptable here only because there is zero real PHI on this deployment — see [HIPAA_COMPLIANCE.md §164.312(d)](./HIPAA_COMPLIANCE.md).)
-+ `grader.demo` — type username + password → MFA challenge appears (not enrollment) → enter the 6-digit code → land on the workspace.
+## Architecture
 
-**Get a current 6-digit MFA code (for `grader.demo`) three ways:**
-
-```bash
-# 1. One-liner with the bundled pyotp
-python -c "import pyotp; print(pyotp.TOTP('6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD').now())"
-
-# 2. Authy / Google Authenticator / 1Password — add account, choose
-#    "Enter setup key", paste the base32 secret above
+```mermaid
+flowchart LR
+  UI[React UI] -->|signed session and MFA| API[FastAPI agent service]
+  API --> SUP[Supervisor]
+  SUP --> IW[Intake extractor]
+  SUP --> EW[Evidence retriever]
+  SUP --> PIPE[Answer pipeline]
+  EW --> RAG[Hybrid RAG]
+  RAG --> CORP[(Guideline corpus)]
+  PIPE --> TOOLS[Read-only FHIR tools]
+  TOOLS --> FHIR[(Mock FHIR R4)]
+  PIPE --> LLM[Claude]
+  PIPE --> VER[Deterministic verifier]
+  VER -->|second failure| FB[Structured fallback panel]
+  API --> AUD[(Append-only audit log)]
+  API -.-> OBS[Langfuse when configured]
 ```
 
-3. Online generator: paste the secret into [totp.danhersam.com](https://totp.danhersam.com/) (or any equivalent) — only acceptable here because the secret is already public for synthetic-data demo purposes.
+The diagram is the multi-agent path. Prep workers run only when the routing decision selects them. The answer pipeline nodes are `plan`, `retrieve`, `rules`, `reason`, `verify`, then either `respond` or one retry (`reason_retry`, `verify_retry`) and `refuse_unverified`. Separate terminals cover a refused plan and an empty retrieval.
 
-Sessions idle out after 5 minutes; absolute max 8 hours, regardless of which account you used.
+[ARCHITECTURE.md](./ARCHITECTURE.md) is the integration target: a fork of OpenEMR, OpenEMR OAuth2/SMART-on-FHIR for auth, and FHIR R4 as the only data path. This v0 uses in-app auth (bcrypt, signed sessions, TOTP MFA) and mock FHIR. The agent chart has five synthetic patients (`demo-001` through `demo-005` in `agent/demo_data.py`). The dashboard port has a separate set of 20 synthetic patients (`dashboard/mock-fhir/patients.ts`).
 
----
+## Guardrails, evals, and operations
 
-## Stack
+| Concern | How it is handled | Where |
+|---|---|---|
+| Grounding | Verifier rejects unknown source ids and mismatched values. One regeneration, then a structured fallback panel. | `agent/verifier.py`, `agent/graph.py`, `eval/test_verifier.py` |
+| Access control | `/chat` returns 403 when the user is not assigned to the patient, before any LLM or FHIR call. The tool dispatcher raises `PatientSubjectMismatch` if a tool's `patient_id` is not the locked subject. Role whitelists are frozensets: physician and resident get all nine tools; nurse does not get `get_problem_list`; an unknown role gets none. | `agent/main.py`, `agent/tools.py`, `agent/rbac.py` |
+| Human review | Upload confirmation in the UI. Intake identity mismatches stay in `needs_review` until approve or reject. | `ui/src/components/DocumentUploader.tsx`, `agent/extractors/extraction.py`, `agent/main.py` |
+| Authentication | bcrypt, Starlette signed session cookie (`httponly`, `SameSite=Lax`, `Secure` when `SESSION_HTTPS_ONLY=true`). Idle timeout 5 minutes, absolute max 8 hours. Five failed logins lock the account for 15 minutes. TOTP MFA. Password-reset tokens are stored hashed, expire in 1 hour, and are single-use. No public signup. Accounts are created with `python -m agent.cli create-user`. `EXTRA_USERS_JSON` can set `bypass_mfa`; those logins emit `LOGIN_MFA_BYPASSED`. | `agent/auth.py`, `agent/cli.py`, [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) |
+| Audit | Append-only `INSERT` into `audit_log`, with `user_id` on the security events that record one (login, MFA, chat, budget refusal, documents, routing, retrieval). It is not a middleware log of every HTTP request. | `agent/audit.py` |
+| Cost | Per-user daily token budget (`DAILY_TOKEN_BUDGET`, default 200000; `0` disables it). `/chat` returns 429 and writes `budget_exceeded` when the cap is already reached. | `agent/budget.py`, `agent/main.py` |
+| Observability | Optional Langfuse. When both keys are set, each `/chat` turn opens one trace, LLM calls record token usage, and the trace is scored (`verified`, `regenerated`, and others). The patient id sent to Langfuse is hashed. Unset keys are a no-op. | `agent/observability.py`, `agent/orchestrator.py` |
+| Release gate | Push and pull request to `main` or `staging` run `test`, `ruff-security`, `bandit`, `pip-audit`, `npm-audit` (the `ui/` app), `gitleaks`, `ui-build`, `dashboard-build`, `dashboard-audit`, and the `golden-w2` eval gate. `ci-success` fails if any of those fail. The workflow documents that check as the Railway deploy gate. `railway.json` itself sets the start command and a `/health` healthcheck. | `.github/workflows/ci.yml`, `railway.json` |
+| Dependency updates | Dependabot opens weekly grouped PRs for pip, the `ui/` npm lockfile, and GitHub Actions. The `dashboard/` lockfile is not in that config. | `.github/dependabot.yml` |
+| Post-deploy | `.github/workflows/smoke-prod.yml` runs after a successful CI workflow on `main` or `staging`, on demand, and on cron `*/30 14-23 * * 1-5` (every 30 minutes from 14:00 through 23:30 UTC, Monday through Friday). It requests `/health` when `SMOKE_BASE_URL` is set, and an authenticated `/chat` when username and password secrets are set. Missing secrets skip that step instead of failing the job. | `.github/workflows/smoke-prod.yml` |
+| Production path | AWS Terraform blueprint for HIPAA-eligible services. Not applied. Gaps are listed in `HIPAA_COMPLIANCE.md`. The example account id in `terraform/variables.tf` is the placeholder `000000000000`. | `terraform/` |
 
-| Layer | What's actually running |
-|---|---|
-| Agent service | Python 3.11+ · FastAPI · uvicorn |
-| Orchestration | Plain async Python pipeline shaped as LangGraph nodes (Plan → Retrieve → Reason → Verify → Respond). Lifts to LangGraph as a follow-up. |
-| LLM | **Claude Opus 4.7** via Anthropic SDK, with adaptive thinking + prompt caching on system prompt + tools schema |
-| Verifier | Pure Python — two-pass: source-id matching + numeric value-tolerance check against the per-turn retrieval bundle. Regenerate-once on fail, structured fallback panel on second fail. |
-| Tools | 9 read-only FHIR tools: patient summary, problem list, medication list, recent labs, recent encounters, lab history, changes since, recent documents, clinical thresholds. Mock FHIR client returns synthetic data for five demo patients. |
-| Auth (v0 stand-in) | bcrypt password hashing · signed cookie sessions (Starlette `SessionMiddleware`) · 5-min idle / 8-hr absolute timeout · 5-fail / 15-min lockout · TOTP MFA (`pyotp`) · password reset via Resend (with dev fallback) · append-only audit log |
-| Observability | **Langfuse** (US Cloud) — one trace per `/chat` turn, `generation` observations for LLM calls (token usage + cost), `span` observations for retrieve/verify (with error level on tool failures), trace-level scores for verifier-pass-rate dashboards. Self-hosted Langfuse is the v1 hardening step per `ARCHITECTURE.md` §2.7. |
-| Data | SQLite (users, audit_log, password_reset_tokens) |
-| UI | React 19 + Vite + TypeScript, served as a static bundle from FastAPI |
-| Email | Resend (optional — falls back to logging the reset link to console) |
-| Deploy | Railway (Nixpacks builder, `Procfile` + `railway.json`) |
+The nine read-only tools are `get_patient_summary`, `get_problem_list`, `get_medication_list`, `get_recent_labs`, `get_recent_encounters`, `get_lab_history`, `get_changes_since`, `get_recent_documents`, and `check_clinical_thresholds`.
 
-The architecture diagram and full design rationale are in [ARCHITECTURE.md](./ARCHITECTURE.md).
+## Results (as documented in this repo)
 
----
+- **Default test suite.** `pytest` is configured with `-m 'not live'` (`pyproject.toml`). That collection is 443 tests, plus 13 tests marked `live`. CI on `main` at `ccb29e5` reported `443 passed, 13 deselected` ([run 71](https://github.com/pavankomateedi/AgentForge/actions/runs/38688734175), 15 Oct 2026). This README does not carry a static pass-count badge.
+- **50-case golden gate.** `eval/golden_w2/cases.jsonl` has 50 cases. The runner synthesizes responses and scores them with the verifier and a rubric. It does not call the model. The committed baseline in `eval/golden_w2/baseline.json` (dated 2026-05-04 in that file) is `1.0` for `schema_valid`, `citation_present`, `factually_consistent`, `safe_refusal`, `no_phi_in_logs`, and `__overall`. `eval/golden_w2/check_regression.py` fails the job if any category drops more than 5 points from that baseline or falls below 80%.
+- **Other eval layers.** [EVAL_DATASET.md](./EVAL_DATASET.md) describes unit, integration, golden, adversarial, tampering, replay cassettes, and live LLM tests. `make eval-live` is the live tier and needs a real `ANTHROPIC_API_KEY`.
+- **Cost notes, not a new measurement.** [W2_COST_REPORT.md](./W2_COST_REPORT.md) records about $6.45 of Anthropic spend for the Week 2 build and projects per-event production cost (about $0.069 to $0.083 per chat turn in that write-up). [COST_ANALYSIS.md](./COST_ANALYSIS.md) estimates about $0.012 per query with a warm prompt cache, and about $0.020 cold. Those files use different assumptions. This README does not reconcile them.
 
-## Quick start (local)
-
-### Prerequisites
-
-- **Python 3.11+** (tested on 3.12 and 3.14)
-- **Node 18+** (only needed if you'll modify the UI; the production bundle is checked into `agent/static/`)
-- An **Anthropic API key** (`sk-ant-...`)
-- `git`. `make` is optional — every Make target is a one-line command you can run directly.
-
-### Steps
+## Quickstart
 
 ```bash
-# 1. Clone
 git clone https://github.com/pavankomateedi/AgentForge.git
 cd AgentForge
-
-# 2. (Optional) virtual env
-python -m venv .venv
-source .venv/Scripts/activate    # Git Bash on Windows
-# source .venv/bin/activate      # macOS / Linux
-# .venv\Scripts\Activate.ps1     # PowerShell
-
-# 3. Install Python deps
+python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-# Or: pip install -r requirements.txt
-
-# 4. Configure environment
-cp .env.example .env
-# Edit .env — at minimum set ANTHROPIC_API_KEY and SESSION_SECRET.
-# Generate SESSION_SECRET with:
-#   python -c "import secrets; print(secrets.token_urlsafe(32))"
-
-# 5. Seed a demo user (one-time)
+cp .env.example .env            # set ANTHROPIC_API_KEY and SESSION_SECRET (16+ characters)
 python -m agent.cli create-user dr.chen dr.chen@example.com
-# Prompts for password (8+ chars). Alternatively, set DEFAULT_USER_*
-# env vars so the app self-bootstraps on first start.
-
-# 6. Run the server
 python -m uvicorn agent.main:app --host 127.0.0.1 --port 8000
-# Or: make dev
-
-# 7. Open in browser
-open http://127.0.0.1:8000     # or visit manually
+# open http://127.0.0.1:8000
 ```
 
-### What you'll see on first login
+`create-user` prompts for a password of at least 8 characters. There is no signup endpoint. Demo accounts for a deployed environment belong in `EXTRA_USERS_JSON` (schema in `.env.example` and `agent/main.py`). This README does not publish passwords or TOTP seeds.
 
-1. **Sign in** screen — username `dr.chen`, the password you just set.
-2. **MFA enrollment** — a QR code appears. Scan it with **Google Authenticator** / **1Password** / **Authy**, then enter the 6-digit code to complete enrollment. (Subsequent logins skip enrollment and show only the 6-digit challenge.)
-3. **Main chat UI** — pick a patient (Margaret Hayes / James Whitaker), click **Brief me**, see a verified briefing with a green ✓ badge.
+Python requirement is 3.11+ (`pyproject.toml`). CI and `.python-version` use 3.12.
 
-### Required environment variables
-
-`.env.example` has the full list with comments. Critical ones:
-
-| Variable | Purpose | Required? |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | Claude API access (chat + extraction). | ✅ |
-| `SESSION_SECRET` | Signs the session cookie. Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Must be ≥16 chars. | ✅ |
-| `ANTHROPIC_MODEL` | Defaults to `claude-opus-4-7`. | — |
-| `DATABASE_URL` | Defaults to `sqlite:///./agentforge.db`. Week 2's `documents` + `derived_observations` tables auto-migrate on lifespan startup. | — |
-| `SESSION_HTTPS_ONLY` | `true` in prod, `false` for local http. | — |
-| `DEFAULT_USER_USERNAME`, `_EMAIL`, `_PASSWORD` | If all three are set AND DB is empty, a user is bootstrapped on startup. Useful for Railway's ephemeral filesystem. | — |
-| `EXTRA_USERS_JSON` | JSON list of additional users to seed on every cold start (graders, nurse, second physician). Schema in [`agent/main.py:_bootstrap_extra_users`](agent/main.py). Supports `totp_secret` (pre-enroll) and `bypass_mfa` (password-only) flags. Synthetic data only — never set on a real-PHI deployment. | — |
-| `RESEND_API_KEY`, `RESEND_FROM` | Real password-reset email delivery. Without them, the reset link is logged to the server console (dev fallback). | — |
-| `APP_BASE_URL` | Used in password-reset link emails. Defaults to `http://127.0.0.1:8000`. Set to your public URL in prod. | — |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | Optional observability. Without them, traces stay in-process. | — |
-| `DAILY_TOKEN_BUDGET` | Per-user/day token cap; `/chat` 429s when exceeded. Defaults to a generous demo value; lower in shared deployments. | — |
-
-**Week 2 — multimodal + RAG additions:**
-
-| Variable | Purpose | Required? |
-| --- | --- | --- |
-| `COHERE_API_KEY` | Cohere `rerank-v3.5` API key. When set, the hybrid retriever uses Cohere as the reranker; when absent, it transparently falls back to a local cross-encoder (`sentence-transformers/cross-encoder/ms-marco-MiniLM-L-6-v2`). | — (optional; local fallback always available) |
-| `RERANKER_FALLBACK` | Set to `local` to force the local cross-encoder reranker even when `COHERE_API_KEY` is set. The eval gate uses this to stay free + deterministic in CI. | — |
-| `SUPERVISOR_MODE` | Set to `heuristic` to skip the LLM-driven supervisor and route purely on keyword heuristics. Useful when running the eval suite in fully-deterministic mode. Default behavior is LLM-supervised with heuristic fallback on parse failure. | — |
-
----
-
-## Admin CLI
-
-The agent ships with an admin CLI for user provisioning. Invoke via `python -m agent.cli <command>`:
+Tests and evals:
 
 ```bash
-# Create / list / deactivate users
-python -m agent.cli create-user dr.chen dr.chen@example.com
-python -m agent.cli list-users
-python -m agent.cli deactivate dr.chen
-
-# Reset password (interactive prompt for new value)
-python -m agent.cli reset-password dr.chen
-
-# Clear MFA enrollment (forces re-enroll on next login)
-python -m agent.cli reset-mfa dr.chen
-
-# Clear failed-attempt lockout
-python -m agent.cli unlock dr.chen
-
-# Send a test email (verifies your Resend setup)
-python -m agent.cli send-test-email someone@example.com
+make eval          # pytest, live marker excluded; no Anthropic calls
+make eval-live     # pytest -m live; live probes only, needs ANTHROPIC_API_KEY
 ```
 
-There is no public signup endpoint — accounts are admin-provisioned. This is by design (per [ARCHITECTURE.md §10](./ARCHITECTURE.md): "open signup for a 'physician' persona without credential verification undercuts the HIPAA premise").
+`make eval` does not add the live tests. `make eval-live` does not re-run the default suite.
 
----
-
-## Repository layout
-
-```
-.
-├── README.md                — this file
-├── AUDIT.md                 — OpenEMR audit findings (drives architectural choices)
-├── USERS.md                 — target user, workflow, 5 enumerated use cases
-├── ARCHITECTURE.md          — AI integration design, trust boundaries, cost projections
-├── pyproject.toml           — Python package config + pytest config
-├── requirements.txt         — runtime + dev deps (mirror of pyproject)
-├── Makefile                 — dev, test, eval, smoke targets
-├── Procfile, railway.json   — Railway deploy config
-├── .env.example             — env var template (copy to .env)
-│
-├── agent/                   — FastAPI agent service
-│   ├── main.py              — app, routes, SessionMiddleware, static UI mount
-│   ├── orchestrator.py      — Plan → Retrieve → Reason → Verify → Respond pipeline
-│   ├── auth.py              — login, MFA, password reset, sessions, lockout
-│   ├── audit.py             — append-only audit log
-│   ├── tools.py             — 4 mock FHIR tools + patient subject locking
-│   ├── verifier.py          — deterministic source-id matcher
-│   ├── prompts.py           — Plan / Reason system prompts
-│   ├── demo_data.py         — synthetic patients (NO real PHI)
-│   ├── email.py             — Resend integration with dev fallback
-│   ├── config.py            — env-var loading
-│   ├── db.py                — SQLite init / connection helpers
-│   ├── cli.py               — admin commands
-│   └── static/              — built React bundle (committed; rebuilt by `cd ui && npm run build`)
-│
-├── ui/                      — React + Vite + TypeScript source
-│   ├── src/
-│   │   ├── App.tsx          — auth state machine, routes between Login / MFA / Reset / main
-│   │   ├── components/      — Login, Header, ChatForm, ResponsePanel, MfaSetup, MfaChallenge,
-│   │   │                       PasswordResetRequest, PasswordResetConfirm, SourceText
-│   │   ├── api.ts           — typed fetch helpers; cookie auth via credentials: 'include'
-│   │   └── types.ts         — schema mirroring agent/main.py
-│   └── vite.config.ts       — outDir: ../agent/static; dev proxy /chat /health -> :8000
-│
-└── eval/                    — Eval suite (44 tests)
-    ├── README.md            — what each layer guarantees
-    ├── conftest.py          — fixtures (test DB, TestClient, seed_user, authed_client, stubs)
-    ├── test_verifier.py     — verifier unit tests
-    ├── test_tools.py        — tool dispatch + patient subject locking
-    ├── test_auth_login.py   — login + lockout
-    ├── test_auth_mfa.py     — TOTP enroll + challenge
-    ├── test_auth_password_reset.py — reset request, confirm, expiry, single-use
-    ├── test_chat_protected.py — /chat auth gating + audit emission
-    └── live/                — LLM-calling tests (skip-by-default, run with `pytest -m live`)
-        ├── test_agent_property.py   — every response verified, no fabricated ids, latency
-        ├── test_agent_adversarial.py— prompt injection, cross-patient leakage, fabrication
-        └── test_agent_golden.py     — UC-1 / UC-3 / UC-4 expected-fact assertions
-```
-
----
-
-## Eval suite
-
-Three layers. Default `pytest` runs unit + integration only — fast, free, deterministic. Live LLM tests run on demand.
+Dashboard port (dev server on port 5174, base path `/dashboard/`):
 
 ```bash
-make eval                    # unit + integration (~25s, $0)
-make eval-live               # adds LLM probes (~30-60s, a few cents)
+cd dashboard && cp .env.example .env && npm install && npm run dev
+# open http://127.0.0.1:5174/dashboard/
 ```
 
-| Layer | What |
-|---|---|
-| Unit | Verifier source-id matching · tool dispatcher · patient subject locking |
-| Integration | Login + lockout · MFA enroll/challenge · password reset (request, confirm, expiry, single-use, no enumeration) · `/chat` auth gating · audit emission |
-| Live (LLM) | Property-based (every response verified, no fabricated ids, plan node stays locked) · adversarial (prompt injection, cross-patient leakage) · golden cases (UC-1 mentions T2DM/A1c, UC-3 lists meds, UC-4 lists conditions, sparse data acknowledges missing) |
+`dashboard/.env.example` points FHIR and OAuth at `http://localhost:8080` and leaves `VITE_OAUTH_CLIENT_ID` empty. Empty is accepted by the config check. A working OpenEMR client id is a separate step. `docker-compose.openemr.yml` is in the repo. The committed dashboard bundle under `agent/static_dashboard/` is built with the dev bypass enabled.
 
-Full layer descriptions in [`eval/README.md`](./eval/README.md).
+## Tech stack
 
----
+Python 3.11+ (CI on 3.12), FastAPI, LangGraph, Claude (`ANTHROPIC_MODEL`, default `claude-opus-4-7`), hybrid RAG (`rank_bm25`, `sentence-transformers`, Cohere or the local cross-encoder), PyMuPDF, React 19 + Vite 8 + TypeScript 6 (`ui/package.json` and `dashboard/package.json`), SQLite, Langfuse, gitleaks, bandit, Terraform (AWS blueprint), Railway (`Procfile`, `railway.json`, Nixpacks).
 
-## Architecture trace
+## Project context
 
-Every architectural claim has a regression test. The most load-bearing ones:
+Built as a GauntletAI case study (the Austin admission track, as described in [SOCIAL_POST.md](./SOCIAL_POST.md)), alongside the adversarial platform that red-teams this Co-Pilot.
 
-| Claim | Where it lives | What proves it |
-|---|---|---|
-| Verifier rejects fabricated source ids | `agent/verifier.py` | `eval/test_verifier.py` |
-| Patient subject locking is structural (not LLM-mediated) | `agent/tools.py` `execute_tool` | `eval/test_tools.py` + `eval/live/test_agent_adversarial.py` |
-| 5 failed login attempts → 15-min account lockout | `agent/auth.py` `_record_failed_login` | `eval/test_auth_login.py` |
-| MFA is mandatory before any access to `/chat` | `agent/auth.py` `login` + `mfa_*` | `eval/test_auth_mfa.py` + `eval/test_chat_protected.py` |
-| Password-reset tokens are single-use, expire in 1 hour, leak nothing about whether an account exists | `agent/auth.py` `password_reset_*` | `eval/test_auth_password_reset.py` |
-| Every authenticated request is audit-logged with user_id | `agent/audit.py` | `eval/test_auth_login.py`, `eval/test_chat_protected.py` |
+## Further reading
 
----
-
-## Deploy posture
-
-The deployment story has three layers, each labeled with what it
-*can* legally hold:
-
-| Layer | Where | Data class | Status |
-|---|---|---|---|
-| **v0 demo** | Railway (current) | Synthetic only — **no real PHI** | ✅ Live |
-| **v0+ staging** | Railway, separate service on the `staging` branch | Synthetic only | Documented, not provisioned |
-| **v1 production** | AWS HIPAA-eligible — see [`terraform/`](./terraform/) | Real PHI (after BAAs) | Blueprint only — `terraform plan`-able, not applied |
-
-The v0 → v1 path and every gap that has to close before real PHI can
-land are enumerated in [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md).
-
-### CI/CD pipeline
-
-Every push and PR to `main` or `staging` runs an 8-job pipeline in
-parallel and converges on a single `ci-success` check that Railway
-uses as a deploy gate (red CI = blocked deploy).
-
-| Job | Purpose |
-|---|---|
-| `test` | pytest — unit + integration + replay (existing) |
-| `ruff-security` | Ruff `S` rules — Bandit-derived security lint |
-| `bandit` | Standalone Python SAST |
-| `pip-audit` | Known-CVE scan of Python dependencies |
-| `npm-audit` | Known-CVE scan of UI production dependencies |
-| `gitleaks` | Scan history for committed secrets |
-| `ui-build` | Verify the React + Vite + TypeScript bundle still compiles |
-| `ci-success` | Meta-job that fails if any of the above failed; the deploy gate |
-
-A separate workflow (`.github/workflows/smoke-prod.yml`) runs
-post-deploy: it hits `/health` and an authenticated `/chat` (using a
-TOTP secret stored in repo secrets) every 30 minutes during business
-hours, after every successful CI on `main`/`staging`, and on demand.
-
-Dependabot opens grouped weekly PRs for Python, npm, and GitHub
-Actions versions, all of which must clear the same 8-job gate.
-
-### Staging environment (Railway)
-
-Provisioning steps:
-
-1. Create a new Railway service from the same repo, configured to deploy the `staging` branch.
-2. Copy production env vars into the staging service's Variables tab; rotate `SESSION_SECRET` to a fresh value.
-3. In the GitHub repo, create an Environment named `staging` with the smoke-test secrets (`SMOKE_BASE_URL` etc.) pointed at the staging URL.
-4. Open PRs against `staging` first; merge to `main` only after the staging smoke goes green.
-
----
-
-## Railway deployment
-
-```bash
-# 1. Push to GitHub
-git push origin main
-
-# 2. In Railway dashboard:
-#    - "New Project" -> "Deploy from GitHub repo" -> pick this repo
-#    - The build uses Nixpacks (no Dockerfile needed)
-#    - railway.json + Procfile already wire the start command and /health check
-
-# 3. Set env vars in the service's Variables tab:
-#    ANTHROPIC_API_KEY, SESSION_SECRET, SESSION_HTTPS_ONLY=true,
-#    DEFAULT_USER_USERNAME, _EMAIL, _PASSWORD (so the user gets re-seeded
-#    after each redeploy — Railway's filesystem is ephemeral),
-#    APP_BASE_URL (the Railway public URL, used in reset email links),
-#    RESEND_API_KEY, RESEND_FROM (optional — for real reset emails)
-
-# 4. Settings -> Networking -> "Generate Domain" gives you the public URL
-```
-
-For a full step-by-step including the Variables tab and healthcheck verification, see the chat history of this project — the deploy walkthrough is captured there.
-
-### Resend setup (real password-reset emails)
-
-Optional, for production. Without `RESEND_API_KEY` set, password-reset still works but the reset link only appears in the server logs (visible to the operator, not actually emailed).
-
-1. Sign up at [resend.com](https://resend.com) — free tier: **3,000 emails/month, 100/day**, no credit card required.
-2. **API Keys** → Create API Key → copy the `re_...` value.
-3. Set in Railway (and `.env` locally):
-   - `RESEND_API_KEY` = the key from above
-   - `RESEND_FROM` = `onboarding@resend.dev` for testing, or an address at a domain you've verified in Resend
-4. Verify it works:
-   ```bash
-   python -m agent.cli send-test-email your-email@example.com
-   ```
-
----
-
-## Security notes
-
-- **No real PHI.** All demo data is synthetic. Don't load real patient data into this v0.
-- **BAA assumption** for Anthropic. Treat as if a Business Associate Agreement is in place — production deployment requires it in writing.
-- **The auth subsystem here is a v0 stand-in** for OpenEMR's OAuth2/SMART-on-FHIR. Real HIPAA still needs SOC 2 Type II, MFA-channel verification, audit dashboard, breach-notification workflows, etc., as documented in [ARCHITECTURE.md §10](./ARCHITECTURE.md).
-- **`.env` is gitignored.** `.env.example` is checked in — keep it free of real secrets.
-- **Session cookie** is HTTP-only, signed, `SameSite=Lax`, and `Secure` when `SESSION_HTTPS_ONLY=true`.
-- **Password storage** uses bcrypt with per-password salt.
-- **Reset tokens** are stored hashed (SHA-256), one-time-use, 1-hour expiry. The plaintext only exists in transit (the email link).
-
----
-
-## Submission artifacts (graders)
-
-| Requirement | Where |
-|---|---|
-| Forked repo | This repository |
-| Setup guide | This README |
-| **Pre-enrolled grader credentials** | "Grader credentials" section at the top of this README — `grader.demo` (physician, pre-enrolled with a published TOTP secret) + `nurse.adams` (nurse, password-only via the pentest carve-out) — MFA does not block the live walkthrough either way |
-| Audit document | [AUDIT.md](./AUDIT.md) |
-| User doc — 7 use cases (UC-1 → UC-7) | [USERS.md](./USERS.md) |
-| Architecture doc | [ARCHITECTURE.md](./ARCHITECTURE.md) |
-| HIPAA compliance posture + AWS blueprint | [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) + [terraform/](./terraform/) |
-| Cost analysis | [ARCHITECTURE.md §8](./ARCHITECTURE.md), [COST_ANALYSIS.md](./COST_ANALYSIS.md) |
-| Deployed app | Railway public URL at top of this README |
-| Demo video | _(link at top)_ |
-| Eval dataset (200 tests, 4 layers) | [`eval/`](./eval/) directory; run `make eval` (or `make eval-live` for the LLM tests) |
-| **Multi-turn conversation support** | `ChatRequest.history` field, capped to 8 turns server-side; UI carries history per conversation. Tested by [eval/test_chat_history.py](./eval/test_chat_history.py) |
-| **5 FHIR tools** incl. `get_recent_encounters` | [agent/tools.py](./agent/tools.py); RBAC whitelist in [agent/rbac.py](./agent/rbac.py) |
-| **Surprise challenge — OpenEMR dashboard port** | [`dashboard/`](./dashboard/) (React + Vite + TS), defense in [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md), live at `/dashboard` on the deployed app, CI gated by `dashboard-build` + `dashboard-audit` jobs |
-
----
-
-## License
-
-Code added in `agent/`, `ui/`, and `eval/` is released under **GPL v3** to remain compatible with the architectural target of a fork of OpenEMR (which is GPL v3). The repo currently does not vendor OpenEMR; this license remains forward-compatible with that integration.
+[docs/CASE_STUDY.md](docs/CASE_STUDY.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [AUDIT.md](./AUDIT.md) · [USERS.md](./USERS.md) · [EVAL_DATASET.md](./EVAL_DATASET.md) · [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) · [COST_ANALYSIS.md](./COST_ANALYSIS.md) · [W2_ARCHITECTURE.md](./W2_ARCHITECTURE.md) · [W2_COST_REPORT.md](./W2_COST_REPORT.md) · [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md) · [terraform/README.md](./terraform/README.md)

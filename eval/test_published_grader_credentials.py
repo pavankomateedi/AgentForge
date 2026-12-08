@@ -1,20 +1,13 @@
-"""End-to-end verification that the EXACT credentials published in
-README.md for `grader.demo` and `nurse.adams` will work on the live
-deployment.
+"""Bootstrap check for grader.demo and nurse.adams.
 
-If this test passes locally, the only thing standing between a grader
-typing those credentials at the Railway URL and landing in the
-workspace is:
-
-  1. The PR being merged
-  2. Railway redeploying with the new bundle
-  3. The EXTRA_USERS_JSON env var being set to the literal string below
-
-This test exists specifically to prevent a "doesn't work in production"
-regression — by pinning the exact strings the README publishes."""
+Deploy passwords and TOTP seeds belong in EXTRA_USERS_JSON, not in
+git. These tests use fixture values (override with the env vars below)
+and check that the bootstrap pre-enrolls MFA, honors bypass_mfa, and
+assigns the listed patients."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 
 import pyotp
@@ -22,25 +15,28 @@ import pyotp
 from agent import auth, main as agent_main
 
 
-# --- Source of truth: the literal strings that ship in README.md ---
+# Fixture credentials. Not deploy secrets. Override locally if needed.
+GRADER_PASSWORD = os.environ.get("GRADER_DEMO_PASSWORD", "fixture-grader-password")
+NURSE_PASSWORD = os.environ.get("NURSE_DEMO_PASSWORD", "fixture-nurse-password")
+# pyotp's documented example secret. Valid base32, not an account seed.
+GRADER_TOTP_SECRET = os.environ.get(
+    "GRADER_DEMO_TOTP_SECRET", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+)
+NURSE_TOTP_SECRET = os.environ.get(
+    "NURSE_DEMO_TOTP_SECRET", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+)
 
-GRADER_TOTP_SECRET = "6AV66JNIZTTPEBNBIUQWE2M7GVPNKDBD"
-NURSE_TOTP_SECRET = "LMLIHJIU6JGPW2KCFYDVLGETQX54QUFG"
-
-# This is the EXACT EXTRA_USERS_JSON string the operator pastes into
-# Railway. If you change anything in README.md, change it here too.
 EXTRA_USERS_JSON = (
     '['
     '{"username":"grader.demo","email":"grader@example.com",'
-    '"password":"GraderDemo!2026","role":"physician",'
+    f'"password":"{GRADER_PASSWORD}","role":"physician",'
     '"patients":["demo-001","demo-002","demo-003","demo-004","demo-005"],'
     f'"totp_secret":"{GRADER_TOTP_SECRET}"' + '},'
-    # nurse.adams: pentest carve-out — bypass_mfa lands the account
-    # straight in the workspace on password. totp_secret remains so
-    # flipping bypass_mfa off in EXTRA_USERS_JSON restores the normal
-    # MFA flow without re-enrollment.
+    # nurse.adams: bypass_mfa lands the account in the workspace on
+    # password. totp_secret remains so flipping bypass_mfa off in
+    # EXTRA_USERS_JSON restores the normal MFA flow without re-enrollment.
     '{"username":"nurse.adams","email":"nurse@example.com",'
-    '"password":"NurseDemo!2026","role":"nurse",'
+    f'"password":"{NURSE_PASSWORD}","role":"nurse",'
     '"patients":["demo-001"],'
     f'"totp_secret":"{NURSE_TOTP_SECRET}",'
     '"bypass_mfa":true' + '}'
@@ -62,7 +58,7 @@ def test_grader_demo_lands_in_workspace_with_published_credentials(
     # 1. Password login → MFA challenge (NOT enrollment).
     res = client.post(
         "/auth/login",
-        json={"username": "grader.demo", "password": "GraderDemo!2026"},
+        json={"username": "grader.demo", "password": GRADER_PASSWORD},
     )
     assert res.status_code == 200, res.text
     body = res.json()
@@ -92,7 +88,7 @@ def test_nurse_adams_lands_in_workspace_with_published_credentials(
 
     res = client.post(
         "/auth/login",
-        json={"username": "nurse.adams", "password": "NurseDemo!2026"},
+        json={"username": "nurse.adams", "password": NURSE_PASSWORD},
     )
     assert res.status_code == 200, res.text
     body = res.json()
@@ -105,12 +101,10 @@ def test_nurse_adams_lands_in_workspace_with_published_credentials(
 
 
 def test_nurse_adams_flip_back_restores_totp_challenge(config, client):
-    """The docs promise that setting bypass_mfa back to false restores
-    normal MFA for nurse.adams without re-enrollment, because the
-    published TOTP secret stays in EXTRA_USERS_JSON. Pin that promise:
-    with the flag off, the published nurse secret must be accepted by
-    /auth/mfa/challenge. Without this, a base32-valid typo in the nurse
-    secret would pass CI and only surface when the carve-out ends."""
+    """Setting bypass_mfa back to false restores normal MFA for
+    nurse.adams without re-enrollment, because the TOTP secret stays
+    in EXTRA_USERS_JSON. With the flag off, that secret must be
+    accepted by /auth/mfa/challenge."""
     flipped = EXTRA_USERS_JSON.replace('"bypass_mfa":true', '"bypass_mfa":false')
     assert flipped != EXTRA_USERS_JSON
     cfg = replace(config, extra_users_json=flipped)
@@ -118,7 +112,7 @@ def test_nurse_adams_flip_back_restores_totp_challenge(config, client):
 
     res = client.post(
         "/auth/login",
-        json={"username": "nurse.adams", "password": "NurseDemo!2026"},
+        json={"username": "nurse.adams", "password": NURSE_PASSWORD},
     )
     assert res.status_code == 200, res.text
     assert res.json()["needs_mfa"] is True
@@ -134,7 +128,7 @@ def test_grader_demo_can_chat_about_all_five_patients(
     config, client, stub_run_turn
 ):
     """The patient list in EXTRA_USERS_JSON must actually grant access
-    to all 5 demo patients — not just the ones that happen to exist
+    to all 5 demo patients, not just the ones that happen to exist
     in some other table."""
     cfg = _make_config(config)
     agent_main._bootstrap_extra_users(cfg)
@@ -142,7 +136,7 @@ def test_grader_demo_can_chat_about_all_five_patients(
     # Sign in.
     client.post(
         "/auth/login",
-        json={"username": "grader.demo", "password": "GraderDemo!2026"},
+        json={"username": "grader.demo", "password": GRADER_PASSWORD},
     )
     code = pyotp.TOTP(GRADER_TOTP_SECRET).now()
     client.post("/auth/mfa/challenge", json={"code": code})
@@ -164,13 +158,13 @@ def test_nurse_adams_can_only_chat_about_demo_001(
     """Inverse: nurse.adams must be REFUSED on every patient except
     demo-001, so the RBAC demo on the live URL actually shows
     something. The MFA bypass changes the auth path but NOT the RBAC
-    gate — the 403 on non-assigned patients still has to fire."""
+    gate. The 403 on non-assigned patients still has to fire."""
     cfg = _make_config(config)
     agent_main._bootstrap_extra_users(cfg)
 
     res = client.post(
         "/auth/login",
-        json={"username": "nurse.adams", "password": "NurseDemo!2026"},
+        json={"username": "nurse.adams", "password": NURSE_PASSWORD},
     )
     assert res.status_code == 200
     assert res.json()["needs_mfa"] is False
@@ -208,10 +202,8 @@ def test_bootstrap_is_idempotent_with_published_json(config):
 
 
 def test_published_totp_secrets_are_valid_base32():
-    """A typo'd secret silently degrades to 'no MFA enrolled' which
-    is exactly the failure mode the grader will hit. Lock in the
-    format check at the source-of-truth string."""
-    # If either of these constructs raises, the README is broken.
+    """A secret that is not valid base32 skips pre-enrollment. The
+    fixture seeds must construct a TOTP code."""
     code1 = pyotp.TOTP(GRADER_TOTP_SECRET).now()
     code2 = pyotp.TOTP(NURSE_TOTP_SECRET).now()
     assert len(code1) == 6 and code1.isdigit()
