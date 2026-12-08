@@ -4,6 +4,10 @@
 
 [![CI](https://github.com/pavankomateedi/AgentForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pavankomateedi/AgentForge/actions/workflows/ci.yml)
 
+![Briefing synthetic patient Margaret Hayes. The Verified badge appears only after the reply is checked against retrieved sources.](docs/demo.gif)
+
+**Case study (about a 5 minute read):** [docs/CASE_STUDY.md](docs/CASE_STUDY.md)
+
 **Live demo (synthetic data only):** https://web-production-6259a.up.railway.app/  
 **Demo video:** https://www.loom.com/share/da660a1e036e424aa3d2ef4353ff1c00
 
@@ -119,4 +123,4 @@ Built as a GauntletAI case study (the Austin admission track, as described in [S
 
 ## Further reading
 
-[ARCHITECTURE.md](./ARCHITECTURE.md) · [AUDIT.md](./AUDIT.md) · [USERS.md](./USERS.md) · [EVAL_DATASET.md](./EVAL_DATASET.md) · [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) · [COST_ANALYSIS.md](./COST_ANALYSIS.md) · [W2_ARCHITECTURE.md](./W2_ARCHITECTURE.md) · [W2_COST_REPORT.md](./W2_COST_REPORT.md) · [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md) · [terraform/README.md](./terraform/README.md)
+[docs/CASE_STUDY.md](docs/CASE_STUDY.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [AUDIT.md](./AUDIT.md) · [USERS.md](./USERS.md) · [EVAL_DATASET.md](./EVAL_DATASET.md) · [HIPAA_COMPLIANCE.md](./HIPAA_COMPLIANCE.md) · [COST_ANALYSIS.md](./COST_ANALYSIS.md) · [W2_ARCHITECTURE.md](./W2_ARCHITECTURE.md) · [W2_COST_REPORT.md](./W2_COST_REPORT.md) · [PATIENT_DASHBOARD_MIGRATION.md](./PATIENT_DASHBOARD_MIGRATION.md) · [terraform/README.md](./terraform/README.md)
