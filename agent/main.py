@@ -96,7 +96,7 @@ def _bootstrap_extra_users(config: Config) -> None:
     """Seed any users listed in EXTRA_USERS_JSON. Idempotent: existing
     usernames are skipped, existing patient assignments are no-ops.
 
-    Survives Railway-style ephemeral filesystems — every cold start
+    Survives Railway-style ephemeral filesystems. Every cold start
     re-seeds whatever the env var declares, so demo accounts (nurse,
     resident, second physician) persist across redeploys without manual
     CLI intervention.
@@ -106,23 +106,23 @@ def _bootstrap_extra_users(config: Config) -> None:
           {
             "username":     "nurse.adams",
             "email":        "nurse.adams@example.com",
-            "password":     "NurseDemo!2026",
+            "password":     "<password>",
             "role":         "nurse",
             "patients":     ["demo-001"],
-            "totp_secret":  "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+            "totp_secret":  "<base32-totp-secret>"
           }
         ]
 
     Optional `totp_secret` pre-enrolls MFA with the given base32 secret
-    so a known TOTP code can be generated externally — the only safe
+    so a known TOTP code can be generated externally. That is the only safe
     way to hand graders a working credential without per-grader
     enrollment ceremony. The secret MUST be valid base32; an invalid
     secret leaves the account un-enrolled (forces in-app enrollment on
     first login). This pattern is acceptable for synthetic-data demos
-    only — see HIPAA_COMPLIANCE.md.
+    only. See HIPAA_COMPLIANCE.md.
 
     Optional `bypass_mfa: true` opts the account out of the MFA
-    challenge entirely — password is enough to land in the workspace.
+    challenge entirely. Password is enough to land in the workspace.
     Independent of `totp_secret`. Audit log records LOGIN_MFA_BYPASSED
     on every such login so the carve-out is observable. NEVER set on
     a real-PHI account.
